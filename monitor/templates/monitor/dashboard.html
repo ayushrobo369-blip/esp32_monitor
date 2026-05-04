@@ -1,0 +1,556 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ESP32 Power Monitor</title>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+:root{
+  --bg:#f5f6fa;--surface:#ffffff;--sidebar:#1a1d2e;--sidebar-accent:#2d3150;
+  --accent:#635bff;--accent-light:#ede9ff;--green:#16a34a;--green-light:#dcfce7;
+  --amber:#d97706;--amber-light:#fef3c7;--red:#dc2626;--red-light:#fee2e2;
+  --blue:#2563eb;--blue-light:#dbeafe;--text:#111827;--muted:#6b7280;--border:#e5e7eb;
+  --chart1:#635bff;--chart2:#06b6d4;--chart3:#f59e0b;--chart4:#10b981;--chart5:#f43f5e;--chart6:#8b5cf6;
+}
+body{font-family:'Plus Jakarta Sans',sans-serif;background:var(--bg);color:var(--text);min-height:100vh;display:flex;font-size:13px}
+
+/* ── SIDEBAR ── */
+.sidebar{width:210px;min-width:210px;background:var(--sidebar);padding:20px 0;display:flex;flex-direction:column;gap:2px;position:sticky;top:0;height:100vh}
+.sidebar-logo{padding:0 20px 20px;border-bottom:1px solid rgba(255,255,255,.08);margin-bottom:8px}
+.sidebar-logo .logo-name{font-size:15px;font-weight:700;color:#fff;letter-spacing:.3px}
+.sidebar-logo .logo-sub{font-size:10px;color:rgba(255,255,255,.35);letter-spacing:1px;text-transform:uppercase;margin-top:2px}
+.nav-item{display:flex;align-items:center;gap:10px;padding:9px 20px;color:rgba(255,255,255,.45);font-size:12px;font-weight:500;cursor:pointer;transition:all .15s;text-decoration:none}
+.nav-item svg{width:15px;height:15px;flex-shrink:0}
+.nav-item.active{color:#fff;background:var(--sidebar-accent)}
+.nav-item:hover:not(.active){color:rgba(255,255,255,.75);background:rgba(255,255,255,.04)}
+.nav-section{font-size:9px;letter-spacing:1.5px;text-transform:uppercase;color:rgba(255,255,255,.2);padding:12px 20px 6px;margin-top:4px}
+
+/* ── MAIN ── */
+.main{flex:1;overflow:auto;padding:24px}
+.topbar{display:flex;align-items:center;justify-content:space-between;margin-bottom:22px}
+.topbar-left h1{font-size:22px;font-weight:700;color:var(--text)}
+.topbar-left p{font-size:12px;color:var(--muted);margin-top:2px}
+.topbar-right{display:flex;align-items:center;gap:10px}
+.live-badge{display:flex;align-items:center;gap:6px;background:#fff;border:1px solid var(--border);border-radius:20px;padding:5px 12px;font-size:11px;font-weight:600;color:var(--green)}
+.live-dot{width:7px;height:7px;border-radius:50%;background:var(--green);animation:pulse 1.4s infinite}
+@keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.5;transform:scale(.85)}}
+.btn-sm{background:var(--accent);color:#fff;border:none;border-radius:8px;padding:7px 14px;font-size:11px;font-weight:600;cursor:pointer;font-family:inherit;text-decoration:none;display:inline-block}
+.btn-sm.outline{background:transparent;border:1px solid var(--border);color:var(--muted)}
+
+/* ── STAT CARDS ── */
+.stat-grid{display:grid;grid-template-columns:repeat(6,1fr);gap:12px;margin-bottom:20px}
+@media(max-width:1100px){.stat-grid{grid-template-columns:repeat(3,1fr)}}
+@media(max-width:700px){.stat-grid{grid-template-columns:repeat(2,1fr)}}
+.stat-card{background:#fff;border:1px solid var(--border);border-radius:12px;padding:14px;position:relative;overflow:hidden;transition:box-shadow .2s}
+.stat-card:hover{box-shadow:0 4px 16px rgba(0,0,0,.07)}
+.stat-card::before{content:'';position:absolute;bottom:0;left:0;right:0;height:3px;border-radius:0 0 12px 12px}
+.stat-card.v::before{background:var(--chart1)}.stat-card.i::before{background:var(--chart2)}
+.stat-card.p::before{background:var(--chart3)}.stat-card.e::before{background:var(--chart4)}
+.stat-card.f::before{background:var(--chart5)}.stat-card.pf::before{background:var(--chart6)}
+.stat-lbl{font-size:10px;color:var(--muted);font-weight:500;margin-bottom:6px;text-transform:uppercase;letter-spacing:.5px}
+.stat-num{font-size:22px;font-weight:700;line-height:1}
+.stat-unit{font-size:10px;color:var(--muted);margin-top:3px}
+.stat-change{font-size:10px;font-weight:600;margin-top:6px;display:inline-flex;align-items:center;gap:3px;padding:2px 6px;border-radius:20px}
+.stat-change.up{background:var(--green-light);color:var(--green)}
+.stat-change.ok{background:var(--blue-light);color:var(--blue)}
+.stat-change.warn{background:var(--amber-light);color:var(--amber)}
+.stat-change.danger{background:var(--red-light);color:var(--red)}
+
+/* ── MIDDLE ROW ── */
+.mid-row{display:grid;grid-template-columns:1fr 1.6fr 1fr;gap:14px;margin-bottom:14px}
+@media(max-width:1000px){.mid-row{grid-template-columns:1fr 1fr}}
+@media(max-width:650px){.mid-row{grid-template-columns:1fr}}
+
+/* ── BOTTOM ROW ── */
+.bottom-row{display:grid;grid-template-columns:1.6fr 1fr 1fr;gap:14px}
+@media(max-width:1000px){.bottom-row{grid-template-columns:1fr 1fr}}
+@media(max-width:650px){.bottom-row{grid-template-columns:1fr}}
+
+/* ── CARD BASE ── */
+.card{background:#fff;border:1px solid var(--border);border-radius:12px;padding:16px;transition:box-shadow .2s}
+.card:hover{box-shadow:0 4px 16px rgba(0,0,0,.07)}
+.card-title{font-size:13px;font-weight:600;color:var(--text);margin-bottom:3px}
+.card-sub{font-size:11px;color:var(--muted);margin-bottom:14px}
+
+/* ── DONUT LEGEND ── */
+.donut-wrap{display:flex;align-items:center;gap:16px}
+.donut-legend{display:flex;flex-direction:column;gap:8px;flex:1}
+.legend-item{display:flex;align-items:center;gap:8px;font-size:11px}
+.legend-dot{width:9px;height:9px;border-radius:2px;flex-shrink:0}
+.legend-label{color:var(--muted);flex:1}
+.legend-val{font-weight:600;color:var(--text)}
+
+/* ── RELAY ── */
+.relay-wrap{display:flex;flex-direction:column;align-items:center;gap:10px}
+.relay-ring{width:80px;height:80px;border-radius:50%;border:3px solid var(--border);display:flex;flex-direction:column;align-items:center;justify-content:center;transition:all .4s}
+.relay-ring.on{border-color:var(--red);background:#fff5f5;box-shadow:0 0 0 6px rgba(220,38,38,.1)}
+.relay-ring-label{font-size:20px;font-weight:700;color:var(--muted)}
+.relay-ring.on .relay-ring-label{color:var(--red)}
+.relay-sub{font-size:9px;color:var(--muted);letter-spacing:.5px}
+.relay-state-tag{font-size:11px;font-weight:600;border-radius:20px;padding:4px 12px}
+.relay-state-tag.off{background:var(--green-light);color:var(--green)}
+.relay-state-tag.on{background:var(--red-light);color:var(--red)}
+
+/* ── POWER CUTS ── */
+.cuts-display{display:flex;align-items:baseline;gap:4px;margin-bottom:10px}
+.cuts-num{font-size:46px;font-weight:700;line-height:1;color:var(--accent)}
+.cuts-denom{font-size:16px;color:var(--muted)}
+.cuts-bar-bg{height:6px;background:#f3f4f6;border-radius:4px;overflow:hidden;margin-bottom:8px}
+.cuts-bar-fill{height:6px;border-radius:4px;transition:width .8s cubic-bezier(.4,0,.2,1),background .4s}
+.cuts-msg{font-size:11px;color:var(--muted)}
+
+/* ── CAMERA GRID ── */
+.snap-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.snap-item{background:#f9fafb;border:1px solid var(--border);border-radius:8px;overflow:hidden}
+.snap-placeholder{aspect-ratio:16/9;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;color:var(--muted);background:linear-gradient(135deg,#f3f4f6,#e5e7eb)}
+.snap-time{font-size:10px;color:var(--muted);padding:4px 8px}
+
+/* ── ERROR BANNER ── */
+.err-banner{display:none;padding:12px 18px;margin-bottom:16px;background:rgba(220,38,38,.07);border:1px solid var(--red);border-radius:10px;color:var(--red);font-size:12px;font-weight:500}
+.err-banner.show{display:block}
+
+/* ── FOOTER ── */
+.footer{font-size:10px;color:var(--muted);text-align:center;padding:16px 0 0;border-top:1px solid var(--border);margin-top:6px;letter-spacing:.5px}
+
+/* ── CHART LEGEND STRIP ── */
+.chart-legend{display:flex;align-items:center;gap:16px;margin-top:10px;font-size:10px;color:var(--muted);flex-wrap:wrap}
+.chart-legend span{display:flex;align-items:center;gap:4px}
+.chart-legend .dot{width:10px;height:10px;border-radius:2px;display:inline-block}
+</style>
+</head>
+<body>
+
+<!-- ════════════════════════════════ SIDEBAR ════════════════════════════════ -->
+<div class="sidebar">
+  <div class="sidebar-logo">
+    <div class="logo-name">⚡ PowerMon</div>
+    <div class="logo-sub">ESP32 Monitor</div>
+  </div>
+
+  <a class="nav-item active" href="#">
+    <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1" stroke-width="2"/><rect x="14" y="3" width="7" height="7" rx="1" stroke-width="2"/><rect x="3" y="14" width="7" height="7" rx="1" stroke-width="2"/><rect x="14" y="14" width="7" height="7" rx="1" stroke-width="2"/></svg>
+    Overview
+  </a>
+  <a class="nav-item" href="#">
+    <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><polyline points="22,12 18,12 15,21 9,3 6,12 2,12" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    Live Feed
+  </a>
+  <a class="nav-item" href="#">
+    <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z" stroke-width="2"/><polyline points="13,2 13,9 20,9" stroke-width="2"/></svg>
+    Reports
+  </a>
+
+  <div class="nav-section">Control</div>
+  <a class="nav-item" href="#">
+    <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" stroke-width="2"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14" stroke-width="2" stroke-linecap="round"/><path d="M4.93 4.93a10 10 0 0 0 0 14.14" stroke-width="2" stroke-linecap="round"/></svg>
+    Relay
+  </a>
+  <a class="nav-item" href="#">
+    <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" stroke-width="2"/><circle cx="12" cy="13" r="4" stroke-width="2"/></svg>
+    Camera
+  </a>
+
+  <div class="nav-section">Data</div>
+  <a class="nav-item" href="/download/csv/?limit=1000">
+    <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" stroke-width="2"/><polyline points="7,10 12,15 17,10" stroke-width="2" stroke-linecap="round"/><line x1="12" y1="15" x2="12" y2="3" stroke-width="2" stroke-linecap="round"/></svg>
+    Export CSV
+  </a>
+  <a class="nav-item" href="/download/json/?limit=1000">
+    <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><polyline points="16,18 22,12 16,6" stroke-width="2" stroke-linecap="round"/><polyline points="8,6 2,12 8,18" stroke-width="2" stroke-linecap="round"/></svg>
+    Export JSON
+  </a>
+
+  <div class="nav-section" style="margin-top:auto"></div>
+  <a class="nav-item" href="/admin/">
+    <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4" stroke-width="2"/><path d="M4 20c0-4 3.58-7 8-7s8 3 8 7" stroke-width="2" stroke-linecap="round"/></svg>
+    Admin
+  </a>
+</div>
+
+<!-- ════════════════════════════════ MAIN ════════════════════════════════ -->
+<div class="main">
+
+  <!-- Error Banner -->
+  <div class="err-banner" id="errBanner">⚠ SENSOR READ ERROR — PZEM NOT RESPONDING</div>
+
+  <!-- Topbar -->
+  <div class="topbar">
+    <div class="topbar-left">
+      <h1>Hi, Power Dashboard</h1>
+      <p>Welcome to your ESP32 Power Monitor — live readings from PZEM sensor</p>
+    </div>
+    <div class="topbar-right">
+      <div class="live-badge">
+        <span class="live-dot" id="liveDot"></span>
+        <span id="liveTxt">CONNECTING</span>
+      </div>
+      <a class="btn-sm outline" href="/download/csv/?limit=1000">↓ CSV</a>
+      <a class="btn-sm" href="/admin/">Admin</a>
+    </div>
+  </div>
+
+  <!-- Stat Cards -->
+  <div class="stat-grid">
+    <div class="stat-card v">
+      <div class="stat-lbl">Voltage</div>
+      <div class="stat-num" id="sv" style="color:#635bff">—</div>
+      <div class="stat-unit">Volts</div>
+      <span class="stat-change ok" id="sv-tag">↗ Nominal</span>
+    </div>
+    <div class="stat-card i">
+      <div class="stat-lbl">Current</div>
+      <div class="stat-num" id="si" style="color:#06b6d4">—</div>
+      <div class="stat-unit">Amperes</div>
+      <span class="stat-change ok" id="si-tag">↗ Normal</span>
+    </div>
+    <div class="stat-card p">
+      <div class="stat-lbl">Power</div>
+      <div class="stat-num" id="sp" style="color:#f59e0b">—</div>
+      <div class="stat-unit">Watts</div>
+      <span class="stat-change warn" id="sp-tag">~ Moderate</span>
+    </div>
+    <div class="stat-card e">
+      <div class="stat-lbl">Energy</div>
+      <div class="stat-num" id="se" style="color:#10b981">—</div>
+      <div class="stat-unit">kWh</div>
+      <span class="stat-change up" id="se-tag">↗ Tracking</span>
+    </div>
+    <div class="stat-card f">
+      <div class="stat-lbl">Frequency</div>
+      <div class="stat-num" id="sf" style="color:#f43f5e">—</div>
+      <div class="stat-unit">Hz</div>
+      <span class="stat-change ok" id="sf-tag">↗ Stable</span>
+    </div>
+    <div class="stat-card pf">
+      <div class="stat-lbl">Power Factor</div>
+      <div class="stat-num" id="spf" style="color:#8b5cf6">—</div>
+      <div class="stat-unit">ratio</div>
+      <span class="stat-change ok" id="spf-tag">↗ Good</span>
+    </div>
+  </div>
+
+  <!-- Middle Row -->
+  <div class="mid-row">
+
+    <!-- Donut Chart -->
+    <div class="card">
+      <div class="card-title">Power Parameters</div>
+      <div class="card-sub">Distribution of sensor readings</div>
+      <div class="donut-wrap">
+        <div style="position:relative;width:130px;min-width:130px;height:130px">
+          <canvas id="donutChart" width="130" height="130" role="img" aria-label="Donut chart of power parameters">Power parameters chart</canvas>
+          <div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;pointer-events:none">
+            <div style="font-size:16px;font-weight:700;color:#111827" id="donut-center-val">—</div>
+            <div style="font-size:9px;color:#6b7280">Watts</div>
+          </div>
+        </div>
+        <div class="donut-legend">
+          <div class="legend-item"><span class="legend-dot" style="background:#635bff"></span><span class="legend-label">Voltage</span><span class="legend-val" id="ld-v">— V</span></div>
+          <div class="legend-item"><span class="legend-dot" style="background:#06b6d4"></span><span class="legend-label">Current</span><span class="legend-val" id="ld-i">— A</span></div>
+          <div class="legend-item"><span class="legend-dot" style="background:#f59e0b"></span><span class="legend-label">Power</span><span class="legend-val" id="ld-p">— W</span></div>
+          <div class="legend-item"><span class="legend-dot" style="background:#10b981"></span><span class="legend-label">Energy</span><span class="legend-val" id="ld-e">— kWh</span></div>
+          <div class="legend-item"><span class="legend-dot" style="background:#f43f5e"></span><span class="legend-label">Frequency</span><span class="legend-val" id="ld-f">— Hz</span></div>
+          <div class="legend-item"><span class="legend-dot" style="background:#8b5cf6"></span><span class="legend-label">PF</span><span class="legend-val" id="ld-pf">—</span></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Power History Bar -->
+    <div class="card">
+      <div class="card-title">Power History</div>
+      <div class="card-sub">Last 12 readings (Watts) — color = load level</div>
+      <div style="position:relative;height:155px">
+        <canvas id="barChart" role="img" aria-label="Bar chart of power readings">Power history.</canvas>
+      </div>
+      <div class="chart-legend">
+        <span><span class="dot" style="background:#635bff"></span>Normal (&lt;1000W)</span>
+        <span><span class="dot" style="background:#f59e0b"></span>Moderate (1000-1100W)</span>
+        <span><span class="dot" style="background:#f43f5e"></span>High (&gt;1100W)</span>
+      </div>
+    </div>
+
+    <!-- Relay Bar Chart -->
+    <div class="card">
+      <div class="card-title">Relay State Log</div>
+      <div class="card-sub">Trip events per hour today</div>
+      <div style="position:relative;height:155px">
+        <canvas id="relayBar" role="img" aria-label="Bar chart of relay trip events per hour">Relay state history.</canvas>
+      </div>
+      <div class="chart-legend">
+        <span><span class="dot" style="background:#f43f5e"></span>ON (tripped)</span>
+        <span><span class="dot" style="background:#e5e7eb"></span>OFF (normal)</span>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- Bottom Row -->
+  <div class="bottom-row">
+
+    <!-- PF Line Chart -->
+    <div class="card">
+      <div class="card-title">Power Factor Trend</div>
+      <div class="card-sub">Quality of power consumption — target &gt; 0.90</div>
+      <div style="position:relative;height:125px">
+        <canvas id="pfLine" role="img" aria-label="Line chart of power factor trend">Power factor trend.</canvas>
+      </div>
+    </div>
+
+    <!-- Cuts + Relay Status -->
+    <div class="card" style="display:flex;flex-direction:column">
+      <div class="card-title">Power Cuts</div>
+      <div class="card-sub">Today's interruptions</div>
+      <div class="cuts-display">
+        <div class="cuts-num" id="cutsNum">0</div>
+        <div class="cuts-denom">/5</div>
+      </div>
+      <div class="cuts-bar-bg">
+        <div class="cuts-bar-fill" id="cutsBar" style="width:0%;background:var(--green)"></div>
+      </div>
+      <div class="cuts-msg" id="cutsMsg">System nominal</div>
+
+      <div style="margin-top:16px;border-top:1px solid var(--border);padding-top:14px">
+        <div class="card-title" style="margin-bottom:12px">Relay Status</div>
+        <div class="relay-wrap">
+          <div class="relay-ring off" id="relayRing">
+            <div class="relay-ring-label" id="relayLabel">OFF</div>
+            <div class="relay-sub">RELAY</div>
+          </div>
+          <span class="relay-state-tag off" id="relayTag">Load Connected</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Camera Snapshots -->
+    <div class="card">
+      <div class="card-title">Camera Snapshots</div>
+      <div class="card-sub">Latest captures from ESP32-CAM</div>
+      <div class="snap-grid" id="camGrid">
+        {% for snap in snapshots %}
+        <div class="snap-item">
+          <img src="{{ snap.image.url }}" alt="snapshot" style="width:100%;display:block" loading="lazy">
+          <div class="snap-time">{{ snap.timestamp|date:"d/m H:i" }}</div>
+        </div>
+        {% empty %}
+        <div class="snap-item"><div class="snap-placeholder">CAM 1</div><div class="snap-time">No snapshot</div></div>
+        <div class="snap-item"><div class="snap-placeholder">CAM 2</div><div class="snap-time">No snapshot</div></div>
+        <div class="snap-item"><div class="snap-placeholder">CAM 3</div><div class="snap-time">No snapshot</div></div>
+        <div class="snap-item"><div class="snap-placeholder">CAM 4</div><div class="snap-time">No snapshot</div></div>
+        {% endfor %}
+      </div>
+    </div>
+
+  </div>
+
+  <div class="footer" id="footer">LAST UPDATE: — &nbsp;|&nbsp; ESP32 POWER MONITOR &nbsp;|&nbsp; BIONIC LABEL PROJECT</div>
+
+</div><!-- /main -->
+
+<script>
+// ── Chart instances ──────────────────────────────────────────────────────────
+let donutChart, barChart, relayBarChart, pfLineChart;
+const MAX_HIST    = 12;
+const pwrHistory  = [];   // filled by real ESP32 data only
+const pfHistory   = [];   // filled by real ESP32 data only
+const relayHours  = ['00','02','04','06','08','10','12','14','16','18','20','22'];
+const relayEvents = [0,0,0,0,0,0,0,0,0,0,0,0]; // reset every page load
+
+function readingLabels(){ return pwrHistory.map((_,i)=>'R'+(i+1)); }
+
+function barColors(arr){ return arr.map(v=>v>1100?'#f43f5e':v>1000?'#f59e0b':'#635bff'); }
+
+function initCharts(){
+  // Donut
+  donutChart = new Chart(document.getElementById('donutChart'),{
+    type:'doughnut',
+    data:{
+      labels:['Voltage','Current','Power','Energy','Frequency','PF'],
+      datasets:[{data:[1,1,1,1,1,1],backgroundColor:['#635bff','#06b6d4','#f59e0b','#10b981','#f43f5e','#8b5cf6'],borderWidth:0,hoverOffset:6,borderRadius:3}]
+    },
+    options:{responsive:true,maintainAspectRatio:false,cutout:'72%',plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>' '+c.label+': '+c.raw}}},animation:{duration:900}}
+  });
+
+  // Power Bar
+  barChart = new Chart(document.getElementById('barChart'),{
+    type:'bar',
+    data:{labels:readingLabels(),datasets:[{label:'Watts',data:[...pwrHistory],backgroundColor:barColors(pwrHistory),borderRadius:4,borderSkipped:false}]},
+    options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false}},
+      scales:{x:{grid:{display:false},ticks:{font:{size:10},color:'#9ca3af'}},y:{grid:{color:'#f3f4f6'},ticks:{font:{size:10},color:'#9ca3af'},suggestedMin:700,suggestedMax:1300}},animation:{duration:700}}
+  });
+
+  // Relay Bar
+  relayBarChart = new Chart(document.getElementById('relayBar'),{
+    type:'bar',
+    data:{labels:relayHours,datasets:[{label:'Trips',data:relayEvents,backgroundColor:relayEvents.map(v=>v>0?'#f43f5e':'#e5e7eb'),borderRadius:4,borderSkipped:false}]},
+    options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false}},
+      scales:{x:{grid:{display:false},ticks:{font:{size:10},color:'#9ca3af'}},y:{grid:{color:'#f3f4f6'},ticks:{stepSize:1,font:{size:10},color:'#9ca3af'},suggestedMax:3}},animation:{duration:700}}
+  });
+
+  // PF Line
+  pfLineChart = new Chart(document.getElementById('pfLine'),{
+    type:'line',
+    data:{labels:readingLabels(),datasets:[{label:'PF',data:[...pfHistory],borderColor:'#8b5cf6',backgroundColor:'rgba(139,92,246,.08)',pointBackgroundColor:'#8b5cf6',pointRadius:3,pointHoverRadius:5,borderWidth:2,fill:true,tension:.4}]},
+    options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false}},
+      scales:{x:{grid:{display:false},ticks:{font:{size:10},color:'#9ca3af'}},y:{grid:{color:'#f3f4f6'},ticks:{font:{size:10},color:'#9ca3af'},min:.7,max:1}},animation:{duration:700}}
+  });
+}
+
+// ── Apply incoming data ──────────────────────────────────────────────────────
+function applyData(d){
+  const err = d.has_error || d.error;
+  document.getElementById('errBanner').classList.toggle('show', !!err);
+
+  if(!err){
+    const v  = d.voltage, i = d.current, p = d.power, e = d.energy, f = d.frequency, pf = d.pf;
+
+    // Stat cards
+    document.getElementById('sv').textContent  = v   ?? '—';
+    document.getElementById('si').textContent  = i   ?? '—';
+    document.getElementById('sp').textContent  = p   ?? '—';
+    document.getElementById('se').textContent  = e   ?? '—';
+    document.getElementById('sf').textContent  = f   ?? '—';
+    document.getElementById('spf').textContent = pf  ?? '—';
+
+    // Stat card tags
+    tagUpdate('sv-tag',  v,  210, 250);
+    tagUpdate('si-tag',  i,  10,  18);
+    tagUpdate('sp-tag',  p,  1000,1500);
+    tagUpdate('sf-tag',  f,  49,  51);
+
+    // Donut legend values
+    document.getElementById('ld-v').textContent  = (v  ?? '—') + ' V';
+    document.getElementById('ld-i').textContent  = (i  ?? '—') + ' A';
+    document.getElementById('ld-p').textContent  = (p  ?? '—') + ' W';
+    document.getElementById('ld-e').textContent  = (e  ?? '—') + ' kWh';
+    document.getElementById('ld-f').textContent  = (f  ?? '—') + ' Hz';
+    document.getElementById('ld-pf').textContent = pf  ?? '—';
+
+    // Donut slices — use normalised proportional values so slices look balanced
+    if(v && i && p && e && f && pf){
+      donutChart.data.datasets[0].data = [
+        Math.round(v),          // ~230
+        Math.round(i * 10),     // ~47
+        Math.round(p / 10),     // ~109
+        Math.round(e * 10),     // ~124
+        Math.round(f),          // ~50
+        Math.round(pf * 100)    // ~92
+      ];
+      donutChart.update();
+      document.getElementById('donut-center-val').textContent = p;
+    }
+
+    // Power sparkline bar
+    if(p != null){
+      if(pwrHistory.length >= MAX_HIST) pwrHistory.shift();
+      pwrHistory.push(p);
+      barChart.data.labels = readingLabels();
+      barChart.data.datasets[0].data = [...pwrHistory];
+      barChart.data.datasets[0].backgroundColor = barColors(pwrHistory);
+      barChart.update();
+    }
+
+    // PF line
+    if(pf != null){
+      if(pfHistory.length >= MAX_HIST) pfHistory.shift();
+      pfHistory.push(pf);
+      pfLineChart.data.labels = readingLabels();
+      pfLineChart.data.datasets[0].data = [...pfHistory];
+      pfLineChart.update();
+    }
+  }
+
+  // Power cuts
+  const cuts = d.cut_count ?? d.cutCount ?? 0;
+  document.getElementById('cutsNum').textContent = cuts;
+  const pct = Math.min((cuts / 5) * 100, 100);
+  const bar = document.getElementById('cutsBar');
+  bar.style.width = pct + '%';
+  bar.style.background = cuts >= 5 ? '#dc2626' : cuts >= 3 ? '#d97706' : '#16a34a';
+  document.getElementById('cutsMsg').textContent =
+    cuts >= 5 ? 'Threshold reached — relay triggered' :
+    cuts >  0 ? `${5 - cuts} more cut(s) to trigger relay` : 'System nominal';
+
+  // Relay
+  const on = d.relay_on ?? d.relayOn ?? false;
+  const ring = document.getElementById('relayRing');
+  ring.className = 'relay-ring ' + (on ? 'on' : 'off');
+  document.getElementById('relayLabel').textContent = on ? 'ON' : 'OFF';
+  const tag = document.getElementById('relayTag');
+  tag.className = 'relay-state-tag ' + (on ? 'on' : 'off');
+  tag.textContent = on ? 'Load Disconnected!' : 'Load Connected';
+
+  // Live indicator
+  document.getElementById('liveDot').style.background = '#16a34a';
+  document.getElementById('liveTxt').textContent = 'LIVE';
+
+  // Relay bar chart — bump current hour bucket
+  const hr = new Date().getHours();
+  const hrIdx = relayHours.findIndex(h => parseInt(h) <= hr);
+  if(on && hrIdx >= 0){ relayEvents[hrIdx]++; }
+  relayBarChart.data.datasets[0].data = [...relayEvents];
+  relayBarChart.data.datasets[0].backgroundColor = relayEvents.map(v=>v>0?'#f43f5e':'#e5e7eb');
+  relayBarChart.update();
+
+  document.getElementById('footer').textContent =
+    'LAST UPDATE: ' + new Date().toLocaleTimeString() + ' | ESP32 POWER MONITOR | BIONIC LABEL PROJECT';
+}
+
+// ── Stat tag helper ──────────────────────────────────────────────────────────
+function tagUpdate(id, val, warnThresh, dangerThresh){
+  const el = document.getElementById(id);
+  if(val == null){ el.className='stat-change ok'; el.textContent='↗ Reading'; return; }
+  if(val >= dangerThresh){ el.className='stat-change danger'; el.textContent='⚠ High'; }
+  else if(val >= warnThresh){ el.className='stat-change warn'; el.textContent='~ Moderate'; }
+  else{ el.className='stat-change ok'; el.textContent='↗ Normal'; }
+}
+
+// ── Init charts (always empty on load) ──────────────────────────────────────
+initCharts();
+
+// ── Seed ONLY from real Django/ESP32 data — NO demo data ────────────────────
+{% if latest %}
+applyData({
+  voltage:   {{ latest.voltage|default:"null" }},
+  current:   {{ latest.current|default:"null" }},
+  power:     {{ latest.power|default:"null" }},
+  energy:    {{ latest.energy|default:"null" }},
+  frequency: {{ latest.frequency|default:"null" }},
+  pf:        {{ latest.pf|default:"null" }},
+  cut_count: {{ latest.cut_count }},
+  relay_on:  {{ latest.relay_on|lower }},
+  has_error: {{ latest.has_error|lower }},
+});
+{% endif %}
+// No latest data → charts stay empty, "—" shown until ESP32 sends first reading
+
+// ── WebSocket live updates ───────────────────────────────────────────────────
+const wsProto = location.protocol === 'https:' ? 'wss' : 'ws';
+let ws, retryT;
+
+function wsConnect(){
+  ws = new WebSocket(`${wsProto}://${location.host}/ws/power/`);
+  ws.onopen = () => {
+    document.getElementById('liveDot').style.background = '#16a34a';
+    document.getElementById('liveTxt').textContent = 'LIVE';
+    clearTimeout(retryT);
+  };
+  ws.onclose = () => {
+    document.getElementById('liveDot').style.background = '#d97706';
+    document.getElementById('liveTxt').textContent = 'RECONNECTING';
+    retryT = setTimeout(wsConnect, 3000);
+  };
+  ws.onmessage = ({data}) => {
+    try { applyData(JSON.parse(data)); } catch(e){ console.warn(e); }
+  };
+}
+
+// Only connect WebSocket when running inside Django (not a bare file open)
+if(location.protocol !== 'file:'){
+  wsConnect();
+}
+</script>
+</body>
+</html>
